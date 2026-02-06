@@ -11,7 +11,9 @@ import { random, floor, min } from "./tools.js"
 const MAX_AMOUNT = 1000000
 const MIN_AGE = 3.01
 const MAX_AGE = 2.15
-const BIRTH_RATE = 0.5
+const TARGET_AMOUNT = 200000
+const AUDIO_URL = "./audio.mp3"
+const AUDIO_SMOOTHING = 0.85
 
 const ol = Olon(1020, 1020)
 ol.enableCanvas2D()
@@ -60,16 +62,80 @@ const buffers = [buffer0, buffer1]
 const vaos = [vao0, vao1]
 let [read, write] = [0, 1]
 let [lastTime, bornAmount] = [0, 0]
+let simTime = 0
+
+let audioLevel = 0
+let audioReady = false
+let audioPlaying = false
+let analyser = null
+let freqData = null
+let audioCtx = null
+let audioEl = null
+
+const setupAudio = () => {
+	audioEl = new Audio()
+	audioEl.src = AUDIO_URL
+	audioEl.loop = true
+	audioEl.preload = "auto"
+
+	const startAudio = async () => {
+		if (!audioCtx) {
+			audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+		}
+		if (!analyser) {
+			analyser = audioCtx.createAnalyser()
+			analyser.fftSize = 1024
+			analyser.smoothingTimeConstant = AUDIO_SMOOTHING
+			freqData = new Uint8Array(analyser.frequencyBinCount)
+			const source = audioCtx.createMediaElementSource(audioEl)
+			source.connect(analyser)
+			analyser.connect(audioCtx.destination)
+		}
+
+		try {
+			await audioCtx.resume()
+			await audioEl.play()
+			audioPlaying = true
+		} catch {
+			document.body.addEventListener("pointerdown", startAudio, { once: true })
+		}
+	}
+
+	audioEl.addEventListener("canplaythrough", () => {
+		audioReady = true
+		startAudio()
+	})
+
+	audioEl.addEventListener("ended", () => {
+		audioPlaying = false
+	})
+}
+
+setupAudio()
 
 ol.uniform("uRandom", [random() * 1024, random() * 3953])
 
 ol.render(() => {
-	const time = ol.frame / 60
-	const timeDelta = time - lastTime
-	lastTime = time
+	const baseTime = ol.frame / 60
+	const baseDelta = baseTime - lastTime
+	lastTime = baseTime
 
-	const nextAmount = floor(bornAmount + BIRTH_RATE * 10000)
-	bornAmount = min(MAX_AMOUNT, nextAmount)
+	if (bornAmount === 0) {
+		bornAmount = min(MAX_AMOUNT, TARGET_AMOUNT)
+	}
+
+	if (audioReady && audioPlaying && analyser && freqData) {
+		analyser.getByteFrequencyData(freqData)
+		let sum = 0
+		for (let i = 0; i < freqData.length; i++) sum += freqData[i]
+		audioLevel = (sum / freqData.length) / 255
+	} else {
+		audioLevel *= 0.95
+	}
+
+	const speed = audioReady && audioPlaying ? 0.15 + audioLevel * 2.0 : 0
+	const timeDelta = baseDelta * speed
+	simTime += timeDelta
 
 	ol.clearColor(0, 0, 0, 0.60)
 	ol.clearDepth()
@@ -77,7 +143,8 @@ ol.render(() => {
 	ol.use({ program: updateProgram }).run(() => {
 		ol.transformFeedback(vaos[read], buffers[write], ol.POINTS, () => {
 			ol.uniform("uTimeDelta", timeDelta)
-			ol.uniform("uTime", time)
+			ol.uniform("uTime", simTime)
+			ol.uniform("uAudioLevel", audioLevel)
 			ol.points(0, bornAmount)
 		})
 	})

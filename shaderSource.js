@@ -6,6 +6,7 @@ export const UPDATE_VERT = `
 	uniform float uTimeDelta;
 	uniform float uTime;
 	uniform vec2 uRandom;
+	uniform float uAudioLevel;
 
 	in vec2 aPosition;
 	in float aAge;
@@ -37,7 +38,8 @@ export const UPDATE_VERT = `
 			vLife = aLife;
 			vVel = vPosition;
 		} else {
-			vec2 force = 3.*(2.*noise.rg-1.);
+			float audio = clamp(uAudioLevel, 0., 1.);
+			vec2 force = (1. + audio*4.) * 3.*(2.*noise.rg-1.);
 			vPosition = aPosition+aVel*uTimeDelta;
 			vAge = aAge+uTimeDelta;
 			vLife = aLife;
